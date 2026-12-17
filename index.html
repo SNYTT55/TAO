@@ -213,10 +213,10 @@
 </div>
 
 <nav class="tab-bar">
-    <div class="tab-item active" onclick="switchPage('page-add')"><i class="fas fa-plus-square"></i><span>新增</span></div>
-    <div class="tab-item" onclick="switchPage('page-shipping')"><i class="fas fa-box"></i><span>待出貨</span></div>
-    <div class="tab-item" onclick="switchPage('page-unbox')"><i class="fas fa-clipboard-check"></i><span>點收</span></div>
-    <div class="tab-item" onclick="switchPage('page-setting')"><i class="fas fa-user-cog"></i><span>系統</span></div>
+    <div class="tab-item active" data-page="page-add" onclick="switchPage('page-add')"><i class="fas fa-plus-square"></i><span>新增</span></div>
+    <div class="tab-item" data-page="page-shipping" onclick="switchPage('page-shipping')"><i class="fas fa-box"></i><span>待出貨</span></div>
+    <div class="tab-item" data-page="page-unbox" onclick="switchPage('page-unbox')"><i class="fas fa-clipboard-check"></i><span>點收</span></div>
+    <div class="tab-item" data-page="page-setting" onclick="switchPage('page-setting')"><i class="fas fa-user-cog"></i><span>系統</span></div>
 </nav>
 
 <div id="toast"></div>
@@ -238,11 +238,10 @@
 
     function switchPage(pageId) {
         document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-        document.querySelectorAll('.tab-item').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.tab-item').forEach(t => {
+            t.classList.toggle('active', t.dataset.page === pageId);
+        });
         document.getElementById(pageId).classList.add('active');
-        if (window.event && window.event.currentTarget) {
-            window.event.currentTarget.classList.add('active');
-        }
         window.scrollTo({ top: 0, behavior: 'instant' });
     }
 
@@ -251,6 +250,29 @@
         toast.innerText = msg;
         toast.className = 'show';
         setTimeout(() => { toast.className = ''; }, 2000);
+    }
+
+    function copyToClipboard(text, onSuccess) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text)
+                .then(() => { if (onSuccess) onSuccess(); })
+                .catch(() => fallbackCopy(text, onSuccess));
+        } else {
+            fallbackCopy(text, onSuccess);
+        }
+    }
+
+    function fallbackCopy(text, onSuccess) {
+        const t = document.createElement('textarea');
+        t.value = text;
+        t.style.position = 'fixed';
+        t.style.opacity = '0';
+        document.body.appendChild(t);
+        t.focus();
+        t.select();
+        document.execCommand('copy');
+        document.body.removeChild(t);
+        if (onSuccess) onSuccess();
     }
 
     function saveAndRender() {
@@ -286,13 +308,9 @@
         // 2. 渲染卡片
         sortedStorageWithIndex.forEach(({ order, originalIdx: oIdx }) => {
             const isUnbox = order.status === 'unboxing';
-            const filledIdsCount = order.ids.filter(i => (i.w || 0) > 0).length; // 只算有重量的
+            const filledIdsCount = order.ids.filter(i => (i.w || 0) > 0).length;
             const pkgTotal = order.packageCount || Math.max(order.ids.length, 1);
-
-            // 判斷是否全數到齊 (例如 4/4 包)
             const isComplete = !isUnbox && (filledIdsCount >= pkgTotal) && pkgTotal > 0;
-
-            // 僅對「標籤」進行綠色樣式切換，卡片保持預設
             const tagStyle = isComplete ? 'background: #d1fae5; color: #059669; font-weight: 700;' : '';
 
             const html = `
@@ -313,7 +331,7 @@
                         </div>`).join('')}
                     </div>
                     ${!isUnbox ? `<div class="tracking-box">
-                        ${order.ids.map((idObj, idIdx) => `
+                        ${order.ids.map(idObj => `
                             <div class="id-tag" onclick="editAllTracking(${oIdx})">
                             📦 ${idObj.code || '未填單號'} ${idObj.w ? `<span>${idObj.w.toFixed(2)}kg</span>` : ''}
                             </div>`).join('')}
@@ -325,7 +343,7 @@
                 unboxList.innerHTML += html; hasUnbox = true; 
                 unboxW += order.ids.reduce((sum, id) => sum + (id.w || 0), 0);
                 unboxPkg += order.ids.filter(id => id.w > 0).length;
-                if(order.category) unboxCats.push(order.category);
+                if (order.category) unboxCats.push(order.category);
             } else { shipList.innerHTML += html; }
         });
 
@@ -389,8 +407,6 @@
 
             if (shop && itemsRaw) {
                 const itemList = itemsRaw.split(/[,，]/).map(s => s.trim()).filter(Boolean).map(name => ({ name, done: false }));
-                
-                // 初始化與預計包裹數量等長的 ids 陣列
                 const ids = Array.from({ length: pkgCount }, () => ({ code: '', w: 0 }));
 
                 storage.push({
@@ -407,7 +423,6 @@
         });
 
         if (addedCount > 0) {
-            // 重置輸入區域
             document.getElementById('quick-input-rows').innerHTML = `
                 <div class="input-row" style="display: grid; grid-template-columns: 1fr 0.8fr 1fr 1.5fr; gap: 6px; margin-bottom: 12px;">
                     <input type="text" class="q-shop" placeholder="例: 淘寶A店" style="margin-bottom:0; font-size:12px; padding:8px; border-radius:8px;">
@@ -424,123 +439,106 @@
         }
     }
 
-    /* --- 智慧配對與輸入框自動清理 --- */
-    function autoMatch() {
-        const rawInput = document.getElementById('raw');
-        const container = document.getElementById('detected-ids');
-        if (!rawInput || !container) return;
-        
-        const text = rawInput.value.trim();
-        
-        if (!text) {
-            container.innerHTML = '';
-            return;
-        }
+    /* --- 智慧配對與輸入框自動清理 --- */
+    function autoMatch() {
+        const rawInput = document.getElementById('raw');
+        const container = document.getElementById('detected-ids');
+        if (!rawInput || !container) return;
+        
+        const text = rawInput.value.trim();
+        
+        if (!text) {
+            container.innerHTML = '';
+            return;
+        }
 
-        const idR = /[A-Z0-9]{8,25}/i;
-        const wR = /(\d+(?:\.\d+)?)\s*(?:KG|kg|公斤)/i; 
+        const idR = /[A-Z0-9]{8,25}/i;
+        const wR = /(\d+(?:\.\d+)?)\s*(?:KG|kg|公斤)/i;
 
-        const lines = text.split('\n');
-        let newLines = [...lines]; // 用來追蹤剩下的未處理文字
-        const detectedData = [];
-        let autoMatchedCount = 0;
-        let autoRemovedCount = 0;
+        const lines = text.split('\n');
+        let newLines = [...lines];
+        const detectedData = [];
+        let autoMatchedCount = 0;
+        let autoRemovedCount = 0;
 
-        lines.forEach((line) => {
-            const iMatch = line.match(idR);
-            const wMatch = line.match(wR);
-            
-            if (iMatch) {
-                const id = iMatch[0].toUpperCase();
-                const weight = wMatch ? parseFloat(wMatch[1]) : 0;
+        lines.forEach((line) => {
+            const iMatch = line.match(idR);
+            const wMatch = line.match(wR);
+            
+            if (iMatch) {
+                const id = iMatch[0].toUpperCase();
+                const weight = wMatch ? parseFloat(wMatch[1]) : 0;
 
-                let found = false;
-                let weightUpdated = false;
+                let found = false;
+                let weightUpdated = false;
 
-                // 檢查單號是否已存在於待出貨清單
-                storage.forEach(order => {
-                    if (order.status === 'shipping') {
-                        order.ids.forEach(idObj => {
-                            if (idObj.code && idObj.code.toUpperCase() === id) {
-                                found = true;
-                                // 若原本沒重量，這次有帶重量，則補齊重量
-                                if ((!idObj.w || idObj.w === 0) && weight > 0) {
-                                    idObj.w = weight;
-                                    weightUpdated = true;
-                                }
-                            }
-                        });
-                    }
-                });
+                storage.forEach(order => {
+                    if (order.status === 'shipping') {
+                        order.ids.forEach(idObj => {
+                            if (idObj.code && idObj.code.toUpperCase() === id) {
+                                found = true;
+                                if ((!idObj.w || idObj.w === 0) && weight > 0) {
+                                    idObj.w = weight;
+                                    weightUpdated = true;
+                                }
+                            }
+                        });
+                    }
+                });
 
-                // 只要這筆單號已經記錄過：
-                if (found) {
-                    // 自動從輸入框刪除該行訊息
-                    newLines = newLines.filter(l => !l.toUpperCase().includes(id));
-                    if (weightUpdated) autoMatchedCount++;
-                    else autoRemovedCount++;
-                } else {
-                    // 完全陌生的單號，加入待分配清單（產生按鈕）
-                    if (!detectedData.some(d => d.id === id)) {
-                        detectedData.push({ id, weight });
-                    }
-                }
-            }
-        });
+                if (found) {
+                    newLines = newLines.filter(l => !l.toUpperCase().includes(id));
+                    if (weightUpdated) autoMatchedCount++;
+                    else autoRemovedCount++;
+                } else {
+                    if (!detectedData.some(d => d.id === id)) {
+                        detectedData.push({ id, weight });
+                    }
+                }
+            }
+        });
 
-        // 如果有更新資料或自動過濾已存在單號，更新輸入框內容並儲存
-        if (autoMatchedCount > 0 || autoRemovedCount > 0) {
-            rawInput.value = newLines.join('\n').trim();
-            saveAndRender();
-            if (autoMatchedCount > 0) {
-                showToast(`✨ 自動補齊 ${autoMatchedCount} 筆包裹重量`);
-            }
-        }
+        if (autoMatchedCount > 0 || autoRemovedCount > 0) {
+            rawInput.value = newLines.join('\n').trim();
+            saveAndRender();
+            if (autoMatchedCount > 0) {
+                showToast(`✨ 自動補齊 ${autoMatchedCount} 筆包裹重量`);
+            }
+        }
 
-        // 渲染剩下的陌生單號按鈕或完成提示
-        if (detectedData.length === 0) {
-            if (text !== "" || autoMatchedCount > 0 || autoRemovedCount > 0) {
-                container.innerHTML = `<div style="color:var(--tb-text-light); font-size:12px; padding:6px 0;">✨ 偵測單號皆已處理</div>`;
-            } else {
-                container.innerHTML = '';
-            }
-        } else {
-            container.innerHTML = detectedData.map(data => {
-                const shortId = data.id.length > 8 ? `...${data.id.slice(-6)}` : data.id;
-                return `
-                    <button class="secondary" 
-                        style="background:var(--tb-orange-gradient); color:white; padding:8px 14px; border-radius:10px; font-size:12px; border:none; box-shadow:var(--shadow);" 
-                        onclick="matchIdToOrder('${data.id}', ${data.weight})">
-                        <i class="fas fa-box"></i> ${shortId}
-                        <span style="display:block; font-size:10px; opacity:0.9;">${data.weight > 0 ? data.weight + ' kg' : '無重量'}</span>
-                    </button>
-                `;
-            }).join('');
-        }
-    }
+        if (detectedData.length === 0) {
+            if (text !== "" || autoMatchedCount > 0 || autoRemovedCount > 0) {
+                container.innerHTML = `<div style="color:var(--tb-text-light); font-size:12px; padding:6px 0;">✨ 偵測單號皆已處理</div>`;
+            } else {
+                container.innerHTML = '';
+            }
+        } else {
+            container.innerHTML = detectedData.map(data => {
+                const shortId = data.id.length > 8 ? `...${data.id.slice(-6)}` : data.id;
+                return `
+                    <button class="secondary"
+                        style="background:var(--tb-orange-gradient); color:white; padding:8px 14px; border-radius:10px; font-size:12px; border:none; box-shadow:var(--shadow);"
+                        onclick="matchIdToOrder('${data.id}', ${data.weight})">
+                        <i class="fas fa-box"></i> ${shortId}
+                        <span style="display:block; font-size:10px; opacity:0.9;">${data.weight > 0 ? data.weight + ' kg' : '無重量'}</span>
+                    </button>
+                `;
+            }).join('');
+        }
+    }
 
-    async function matchIdToOrder(id, weight) {
-        // 取得尚未出貨的訂單
+    async function matchIdToOrder(id, weight) {
         const pendingOrders = storage.filter(o => o.status === 'shipping');
         
         if (pendingOrders.length === 0) {
             return Swal.fire('提示', '目前沒有待出貨的訂單可分配', 'info');
         }
 
-        // 1. 計算每筆訂單的排序權重與狀態資訊
         const sortedOrders = pendingOrders.map((order, originalIndex) => {
-            // 計算「有單號」的數量
             const filledCodeCount = order.ids.filter(i => i.code && i.code.trim() !== '').length;
-            
-            // 計算「單號與重量(>0)都有」的完整包裹數量
             const completePkgCount = order.ids.filter(i => i.code && i.code.trim() !== '' && i.w > 0).length;
-            
             const totalPkg = order.packageCount || Math.max(order.ids.length, 1);
 
-            // 判斷狀態與優先級：
-            // 級別 1 (最優先)：完全沒有任何單號 (0/1) -> ⏳ 待填單號
-            // 級別 2 (次優先)：單號不齊，或是「有單號但缺重量」(例如有單號但重量為0) -> 📦 待補齊/待補重
-            // 級別 3 (最後面)：單號與重量全部齊全 -> ✓ 完全額滿 (選此將自動拆包)
             let priority = 2;
             if (filledCodeCount === 0) {
                 priority = 1;
@@ -548,20 +546,11 @@
                 priority = 3;
             }
 
-            return { 
-                order, 
-                originalIndex, 
-                filledCodeCount, 
-                completePkgCount, 
-                totalPkg, 
-                priority 
-            };
+            return { order, originalIndex, filledCodeCount, completePkgCount, totalPkg, priority };
         });
 
-        // 2. 進行排序：1 (無單號) -> 2 (缺單號或缺重量) -> 3 (完整額滿)
         sortedOrders.sort((a, b) => a.priority - b.priority);
 
-        // 3. 建立下拉選單選項
         const inputOptions = {};
         sortedOrders.forEach((item, displayIdx) => {
             const o = item.order;
@@ -569,7 +558,6 @@
             if (item.priority === 1) {
                 statusTag = ' [‼️ 待填單號]';
             } else if (item.priority === 2) {
-                // 細分顯示：是缺單號還是缺重量
                 if (item.filledCodeCount < item.totalPkg) {
                     statusTag = ' [📦 缺包裹單號]';
                 } else {
@@ -579,7 +567,7 @@
                 statusTag = ' [✔︎ 齊全額滿 ]';
             }
 
-            inputOptions[displayIdx] = `[${o.shop}] ${o.items.map(i => i.name).join(', ')} (${item.completePkgPkg || item.filledCodeCount}/${item.totalPkg}包)${statusTag}`;
+            inputOptions[displayIdx] = `[${o.shop}] ${o.items.map(i => i.name).join(', ')} (${item.completePkgCount || item.filledCodeCount}/${item.totalPkg}包)${statusTag}`;
         });
 
         const { value: selectedDisplayIdx } = await Swal.fire({
@@ -603,14 +591,11 @@
             const targetObj = sortedOrders[selectedDisplayIdx];
             const target = targetObj.order;
             
-            // 優先找「單號相同但缺重量」的欄位更新重量，或是找「空單號」欄位填入
             let existingSameId = target.ids.find(i => i.code && i.code.toUpperCase() === id.toUpperCase());
             
             if (existingSameId) {
-                // 若該單號已存在但缺重量，補上重量
                 if (weight > 0) existingSameId.w = weight;
             } else {
-                // 尋找空欄位填入，如果已經滿了，則自動追加為多包
                 let emptySlot = target.ids.find(i => !i.code || i.code.trim() === '');
                 if (emptySlot) {
                     emptySlot.code = id;
@@ -620,12 +605,10 @@
                 }
             }
             
-            // 自動更新預計包裹數
             if (target.ids.length > target.packageCount) {
                 target.packageCount = target.ids.length;
             }
 
-            // 從輸入框中刪除已配對的單號行
             const rawInput = document.getElementById('raw');
             if (rawInput) {
                 const lines = rawInput.value.split('\n');
@@ -634,380 +617,108 @@
             }
 
             saveAndRender();
-            autoMatch(); 
-
+            autoMatch();
             showToast(`✅ ${id} 已更新`);
         }
     }
 
-    function toggleReady(idx) { storage[idx].ready = !storage[idx].ready; saveAndRender(); }
-    function toggleDone(oIdx, iIdx) { storage[oIdx].items[iIdx].done = !storage[oIdx].items[iIdx].done; saveAndRender(); }
-    
-    function delOrder(idx) {
-        Swal.fire({
-            title: '確定刪除？',
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonColor: '#ff5000',
-            confirmButtonText: '確定',
-            cancelButtonText: '取消'
-        }).then((result) => { 
-            if (result.isConfirmed) { 
-                storage.splice(idx, 1); 
-                saveAndRender(); 
-                showToast("🗑️ 已刪除"); 
-            } 
-        });
-    }
-
-    function executeOutbound() {
-        const readyOrders = storage.filter(o => o.status === 'shipping' && o.ready);
-        if (readyOrders.length === 0) {
-            Swal.fire({ title: '請先勾選要出貨的訂單', icon: 'info', confirmButtonColor: '#ff5000' });
-            return;
-        }
-
-        Swal.fire({
-            title: '確認執行出貨？',
-            text: `將選取的 ${readyOrders.length} 筆訂單移至點收頁面`,
-            icon: 'question',
-            showCancelButton: true,
-            confirmButtonColor: '#ff5000',
-            confirmButtonText: '確定出貨',
-            cancelButtonText: '取消'
-        }).then((res) => {
-            if (res.isConfirmed) {
-                storage.forEach(o => {
-                    if (o.status === 'shipping' && o.ready) {
-                        o.status = 'unboxing';
-                        o.ready = false;
-                    }
-                });
-                saveAndRender();
-                showToast("🚀 已移至點收區");
-                switchPage('page-unbox');
-            }
-        });
-    }
-
-    function cleanAndSync() {
-        const report = document.getElementById('ship-report');
-        const pkg = report.dataset.pkg || 0;
-        const w = report.dataset.w || 0;
-
-        Swal.fire({
-            title: '確認點收完畢？',
-            text: `將歸檔本次 ${pkg} 件 / ${w} kg 包裹紀錄，並清空點收區`,
-            icon: 'success',
-            showCancelButton: true,
-            confirmButtonColor: '#ff5000',
-            confirmButtonText: '歸檔並清空',
-            cancelButtonText: '取消'
-        }).then((res) => {
-            if (res.isConfirmed) {
-                const now = new Date();
-                const dateStr = `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-                
-                historyLog.push({ date: dateStr, pkg, w });
-                storage = storage.filter(o => o.status !== 'unboxing');
-                
-                saveAndRender();
-                showToast("📦 已成功歸檔紀錄");
-            }
-        });
-    }
-
-    /* --- 相容新舊格式的備份與還原 --- */
-    function exportData() {
-        const dataStr = JSON.stringify({ s: storage, h: historyLog });
-        const code = btoa(unescape(encodeURIComponent(dataStr)));
-        
-        const t = document.createElement("textarea"); 
-        document.body.appendChild(t); 
-        t.value = code; 
-        t.select();
-        document.execCommand("copy"); 
-        document.body.removeChild(t);
-
-        Swal.fire({ 
-            title: '備份已複製', 
-            text: '備份碼已複製至剪貼簿，請妥善保存', 
-            icon: 'success', 
-            confirmButtonColor: '#ff5000' 
-        });
-    }
-
-    function importData() {
-        Swal.fire({
-            title: '還原數據',
-            input: 'textarea',
-            inputPlaceholder: '貼上備份碼或 JSON 字串...',
-            showCancelButton: true,
-            confirmButtonColor: '#ff5000',
-            confirmButtonText: '還原',
-            cancelButtonText: '取消'
-        }).then((res) => {
-            if (res.isConfirmed && res.value) {
-                const rawVal = res.value.trim();
-                let parsed = null;
-
-                try {
-                    const decodedStr = decodeURIComponent(escape(atob(rawVal)));
-                    parsed = JSON.parse(decodedStr);
-                } catch (e) {
-                    try {
-                        parsed = JSON.parse(rawVal);
-                    } catch (err) {
-                        parsed = null;
-                    }
-                }
-
-                if (parsed) {
-                    if (parsed.s && Array.isArray(parsed.s)) {
-                        storage = parsed.s;
-                        historyLog = parsed.h || [];
-                    } else if (parsed.storage) {
-                        storage = parsed.storage;
-                        historyLog = parsed.historyLog || [];
-                    } else if (Array.isArray(parsed)) {
-                        storage = parsed;
-                    }
-
-                    saveAndRender();
-                    showToast("✨ 資料已成功還原");
-                } else {
-                    Swal.fire({ title: '格式錯誤', text: '無效的備份碼或資料格式', icon: 'error', confirmButtonColor: '#ff5000' });
-                }
-            }
-        });
-    }
-
-    function clearAll() {
-        Swal.fire({
-            title: '警告：清空所有資料？',
-            text: '此操作將刪除所有待出貨、點收與歷史紀錄，且無法復原！',
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonColor: '#ff4d4f',
-            confirmButtonText: '確定全部清空',
-            cancelButtonText: '取消'
-        }).then((res) => {
-            if (res.isConfirmed) {
-                storage = [];
-                historyLog = [];
-                localStorage.removeItem(STORAGE_KEY);
-                localStorage.removeItem(STORAGE_KEY + '_hist');
-                saveAndRender();
-                showToast("🗑️ 已清空所有資料");
-            }
-        });
-    }
-
-    /* --- 單號重複防呆與動態拆包整合邏輯 --- */
-    function checkTrackingDuplicate(trackingNo, currentOrderIdx, currentInputEl) {
-        if (!trackingNo || !trackingNo.trim()) return { duplicate: false };
-        const cleanNo = trackingNo.trim().toUpperCase();
-
-        for (let i = 0; i < storage.length; i++) {
-            if (i === currentOrderIdx) continue;
-            const item = storage[i];
-            if (Array.isArray(item.ids)) {
-                for (let idObj of item.ids) {
-                    if (idObj.code && idObj.code.trim().toUpperCase() === cleanNo) {
-                        return { duplicate: true, source: item.shop || '其他店家' };
-                    }
-                }
-            }
-        }
-
-        const allModalInputs = document.querySelectorAll('.swal-tracking-input');
-        let dupCount = 0;
-        allModalInputs.forEach(input => {
-            if (input.value.trim().toUpperCase() === cleanNo) {
-                dupCount++;
-            }
-        });
-
-        if (dupCount > 1) {
-            return { duplicate: true, source: '此商品的其他包裹欄位' };
-        }
-
-        return { duplicate: false };
-    }
-
-    window.validateModalInput = function(inputEl, oIdx) {
-        const val = inputEl.value.trim();
-        const errEl = inputEl.parentElement.querySelector('.swal-input-error');
-        
-        if (!val) {
-            inputEl.style.borderColor = '#e5e5ea';
-            if (errEl) errEl.style.display = 'none';
-            return true;
-        }
-
-        const res = checkTrackingDuplicate(val, oIdx, inputEl);
-        if (res.duplicate) {
-            inputEl.style.borderColor = '#e74c3c';
-            if (errEl) {
-                errEl.innerText = `⚠️ 已存在於：「${res.source}」`;
-                errEl.style.display = 'block';
-            }
-            return false;
-        } else {
-            inputEl.style.borderColor = '#2ecc71';
-            if (errEl) errEl.style.display = 'none';
-            return true;
-        }
-    };
-
-    window.updateModalTrackingFields = function(oIdx) {
-        const pkgCountInput = document.getElementById('swal-pkg-count');
-        let newCount = parseInt(pkgCountInput.value) || 1;
-        if (newCount < 1) newCount = 1;
-
-        const container = document.getElementById('swal-tracking-container');
-        const currentInputs = container.querySelectorAll('.swal-tracking-input');
-
-        if (currentInputs.length > newCount) {
-            let hasExcess = false;
-            for (let i = newCount; i < currentInputs.length; i++) {
-                if (currentInputs[i].value.trim() !== '') {
-                    hasExcess = true;
-                    break;
-                }
-            }
-            if (hasExcess) {
-                if (!confirm(`縮減包裹數量至 ${newCount} 個，將會抹除後方已填寫的單號，確定要改嗎？`)) {
-                    pkgCountInput.value = currentInputs.length;
-                    return;
-                }
-            }
-        }
-
-        const existingVals = [];
-        currentInputs.forEach((inp, idx) => {
-            if (idx < newCount) existingVals.push(inp.value);
-        });
-
-        container.innerHTML = '';
-        for (let i = 0; i < newCount; i++) {
-            const val = existingVals[i] || '';
-            const field = document.createElement('div');
-            field.style.marginBottom = '8px';
-            field.style.textAlign = 'left';
-            field.innerHTML = `
-                <div style="font-size:11px; color:#666; margin-bottom:2px;">包裹 #${i + 1}</div>
-                <input type="text" class="swal-tracking-input" value="${val}" placeholder="輸入單號" 
-                       style="margin-bottom:2px; padding:8px 12px; font-size:13px;"
-                       oninput="window.validateModalInput(this, ${oIdx})">
-                <div class="swal-input-error" style="color:#e74c3c; font-size:11px; display:none;"></div>
-            `;
-            container.appendChild(field);
-            
-            if (val) {
-                const inp = field.querySelector('.swal-tracking-input');
-                window.validateModalInput(inp, oIdx);
-            }
-        }
-    };
-
-    function editAllTracking(oIdx) {
-        const order = storage[oIdx];
-        const pkgCount = order.packageCount || Math.max(order.ids.length, 1);
-
-        let fieldsHtml = '';
-        for (let i = 0; i < pkgCount; i++) {
-            const code = (order.ids[i] && order.ids[i].code) ? order.ids[i].code : '';
-            fieldsHtml += `
-                <div style="margin-bottom:8px; text-align:left;">
-                    <div style="font-size:11px; color:#666; margin-bottom:2px;">包裹 #${i + 1}</div>
-                    <input type="text" class="swal-tracking-input" value="${code}" placeholder="輸入單號" 
-                           style="margin-bottom:2px; padding:8px 12px; font-size:13px;"
-                           oninput="window.validateModalInput(this, ${oIdx})">
-                    <div class="swal-input-error" style="color:#e74c3c; font-size:11px; display:none;"></div>
-                </div>
-            `;
-        }
-
-        Swal.fire({
-            title: `管理單號與拆包 [${order.shop}]`,
-            html: `
-                <div style="margin-bottom: 12px; text-align: left;">
-                    <label style="font-size: 12px; font-weight:700; color:#333;">預計包裹總數 (動態拆包)</label>
-                    <input type="number" id="swal-pkg-count" min="1" max="20" value="${pkgCount}" 
-                           style="margin-top:4px; margin-bottom:8px; padding:8px; font-size:14px;"
-                           onchange="window.updateModalTrackingFields(${oIdx})">
-                </div>
-                <div id="swal-tracking-container">
-                    ${fieldsHtml}
-                </div>
-            `,
-            showCancelButton: true,
-            confirmButtonColor: '#ff5000',
-            confirmButtonText: '儲存變更',
-            cancelButtonText: '取消',
-            didOpen: () => {
-                const modalInputs = document.querySelectorAll('.swal-tracking-input');
-                modalInputs.forEach(inp => window.validateModalInput(inp, oIdx));
-            },
-            preConfirm: () => {
-                const modalInputs = document.querySelectorAll('.swal-tracking-input');
-                let hasDup = false;
-                modalInputs.forEach(inp => {
-                    if (inp.value.trim()) {
-                        const valid = window.validateModalInput(inp, oIdx);
-                        if (!valid) hasDup = true;
-                    }
-                });
-
-                if (hasDup) {
-                    Swal.showValidationMessage('⚠️ 存在重複的單號，請修正後再儲存');
-                    return false;
-                }
-
-                const newPkgCount = parseInt(document.getElementById('swal-pkg-count').value) || 1;
-                const newIds = [];
-
-                modalInputs.forEach((inp, idx) => {
-                    const codeVal = inp.value.trim();
-                    const oldW = (order.ids[idx] && order.ids[idx].w) ? order.ids[idx].w : 0;
-                    newIds.push({ code: codeVal, w: oldW });
-                });
-
-                return { newPkgCount, newIds };
-            }
-        }).then((result) => {
-            if (result.isConfirmed && result.value) {
-                storage[oIdx].packageCount = result.value.newPkgCount;
-                storage[oIdx].ids = result.value.newIds;
-                saveAndRender();
-                showToast("✅ 單號資訊已更新");
-            }
-        });
-    }
-
-
-    /* --- 資料備份與還原 --- */
-   /* --- 相容新舊格式的備份與還原 --- */
-    function exportData() {
-        // 採用 Base64 編碼（縮短字串且保護格式不破版）
-        const dataStr = JSON.stringify({ s: storage, h: historyLog });
-        const code = btoa(unescape(encodeURIComponent(dataStr)));
-        
-        // 使用舊版相容性最好的複製方式
-        const t = document.createElement("textarea"); 
-        document.body.appendChild(t); 
-        t.value = code; 
-        t.select();
-        document.execCommand("copy"); 
-        document.body.removeChild(t);
-
-        Swal.fire({ 
-            title: '備份已複製', 
-            text: '備份碼已複製至剪貼簿，請妥善保存', 
-            icon: 'success', 
-            confirmButtonColor: '#ff5000' 
+    function toggleReady(idx) { storage[idx].ready = !storage[idx].ready; saveAndRender(); }
+    function toggleDone(oIdx, iIdx) { storage[oIdx].items[iIdx].done = !storage[oIdx].items[iIdx].done; saveAndRender(); }
+    
+    function delOrder(idx) {
+        Swal.fire({
+            title: '確定刪除？',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#ff5000',
+            confirmButtonText: '確定',
+            cancelButtonText: '取消'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                storage.splice(idx, 1);
+                saveAndRender();
+                showToast("🗑️ 已刪除");
+            }
         });
+    }
+
+    function executeOutbound() {
+        const readyOrders = storage.filter(o => o.status === 'shipping' && o.ready);
+        if (readyOrders.length === 0) {
+            Swal.fire({ title: '請先勾選要出貨的訂單', icon: 'info', confirmButtonColor: '#ff5000' });
+            return;
+        }
+
+        Swal.fire({
+            title: '確認執行出貨？',
+            text: `將選取的 ${readyOrders.length} 筆訂單移至點收頁面`,
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonColor: '#ff5000',
+            confirmButtonText: '確定出貨',
+            cancelButtonText: '取消'
+        }).then((res) => {
+            if (res.isConfirmed) {
+                storage.forEach(o => {
+                    if (o.status === 'shipping' && o.ready) {
+                        o.status = 'unboxing';
+                        o.ready = false;
+                    }
+                });
+                saveAndRender();
+                showToast("🚀 已移至點收區");
+                switchPage('page-unbox');
+            }
+        });
+    }
+
+    function cleanAndSync() {
+        const report = document.getElementById('ship-report');
+        const pkg = report.dataset.pkg || 0;
+        const w = report.dataset.w || 0;
+
+        Swal.fire({
+            title: '確認點收完畢？',
+            text: `將歸檔本次 ${pkg} 件 / ${w} kg 包裹紀錄，並清空點收區`,
+            icon: 'success',
+            showCancelButton: true,
+            confirmButtonColor: '#ff5000',
+            confirmButtonText: '歸檔並清空',
+            cancelButtonText: '取消'
+        }).then((res) => {
+            if (res.isConfirmed) {
+                const now = new Date();
+                const dateStr = `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                
+                historyLog.push({ date: dateStr, pkg, w });
+                storage = storage.filter(o => o.status !== 'unboxing');
+                
+                saveAndRender();
+                showToast("📦 已成功歸檔紀錄");
+            }
+        });
+    }
+
+    /* --- 相容新舊格式的備份與還原 (支援 UTF-8 / Emoji) --- */
+    function exportData() {
+        try {
+            const dataStr = JSON.stringify({ s: storage, h: historyLog });
+            const bytes = new TextEncoder().encode(dataStr);
+            let binStr = '';
+            bytes.forEach(b => binStr += String.fromCharCode(b));
+            const code = btoa(binStr);
+
+            copyToClipboard(code, () => {
+                Swal.fire({
+                    title: '備份已複製',
+                    text: '備份碼已複製至剪貼簿，請妥善保存',
+                    icon: 'success',
+                    confirmButtonColor: '#ff5000'
+                });
+            });
+        } catch (e) {
+            Swal.fire({ title: '備份失敗', text: '請檢查瀏覽器權限', icon: 'error', confirmButtonColor: '#ff5000' });
+        }
     }
 
     function importData() {
@@ -1024,12 +735,12 @@
                 const rawVal = res.value.trim();
                 let parsed = null;
 
-                // 1. 嘗試以舊版 Base64 解碼
                 try {
-                    const decodedStr = decodeURIComponent(escape(atob(rawVal)));
+                    const binStr = atob(rawVal);
+                    const bytes = Uint8Array.from(binStr, c => c.charCodeAt(0));
+                    const decodedStr = new TextDecoder().decode(bytes);
                     parsed = JSON.parse(decodedStr);
                 } catch (e) {
-                    // 2. 解碼失敗則嘗試以新版明文 JSON 直接解析
                     try {
                         parsed = JSON.parse(rawVal);
                     } catch (err) {
@@ -1037,18 +748,14 @@
                     }
                 }
 
-                // 3. 自動相容 s/h 縮寫與 storage/historyLog 全名
                 if (parsed) {
                     if (parsed.s && Array.isArray(parsed.s)) {
-                        // 相容舊版 (s, h)
                         storage = parsed.s;
                         historyLog = parsed.h || [];
                     } else if (parsed.storage) {
-                        // 相容新版 (storage, historyLog)
                         storage = parsed.storage;
                         historyLog = parsed.historyLog || [];
                     } else if (Array.isArray(parsed)) {
-                        // 相容純陣列格式
                         storage = parsed;
                     }
 
@@ -1083,13 +790,12 @@
     }
 
     /* --- 單號重複防呆與動態拆包整合邏輯 --- */
-    function checkTrackingDuplicate(trackingNo, currentOrderIdx, currentInputEl) {
+    function checkTrackingDuplicate(trackingNo, currentOrderIdx) {
         if (!trackingNo || !trackingNo.trim()) return { duplicate: false };
         const cleanNo = trackingNo.trim().toUpperCase();
 
-        // 1. 比對資料庫中其他品項的單號
         for (let i = 0; i < storage.length; i++) {
-            if (i === currentOrderIdx) continue; // 跳過自身品項
+            if (i === currentOrderIdx) continue;
             const item = storage[i];
             if (Array.isArray(item.ids)) {
                 for (let idObj of item.ids) {
@@ -1100,7 +806,6 @@
             }
         }
 
-        // 2. 比對目前彈窗中其他輸入框
         const allModalInputs = document.querySelectorAll('.swal-tracking-input');
         let dupCount = 0;
         allModalInputs.forEach(input => {
@@ -1126,7 +831,7 @@
             return true;
         }
 
-        const res = checkTrackingDuplicate(val, oIdx, inputEl);
+        const res = checkTrackingDuplicate(val, oIdx);
         if (res.duplicate) {
             inputEl.style.borderColor = '#e74c3c';
             if (errEl) {
@@ -1149,7 +854,6 @@
         const container = document.getElementById('swal-tracking-container');
         const currentInputs = container.querySelectorAll('.swal-tracking-input');
 
-        // 檢查如果縮減數量且末尾有資料，提示確認
         if (currentInputs.length > newCount) {
             let hasExcess = false;
             for (let i = newCount; i < currentInputs.length; i++) {
@@ -1166,13 +870,11 @@
             }
         }
 
-        // 收集目前輸入值
         const existingVals = [];
         currentInputs.forEach((inp, idx) => {
             if (idx < newCount) existingVals.push(inp.value);
         });
 
-        // 重新渲染
         container.innerHTML = '';
         for (let i = 0; i < newCount; i++) {
             const val = existingVals[i] || '';
@@ -1181,7 +883,7 @@
             field.style.textAlign = 'left';
             field.innerHTML = `
                 <div style="font-size:11px; color:#666; margin-bottom:2px;">包裹 #${i + 1}</div>
-                <input type="text" class="swal-tracking-input" value="${val}" placeholder="輸入單號" 
+                <input type="text" class="swal-tracking-input" value="${val}" placeholder="輸入單號"
                        style="margin-bottom:2px; padding:8px 12px; font-size:13px;"
                        oninput="window.validateModalInput(this, ${oIdx})">
                 <div class="swal-input-error" style="color:#e74c3c; font-size:11px; display:none;"></div>
@@ -1205,7 +907,7 @@
             fieldsHtml += `
                 <div style="margin-bottom:8px; text-align:left;">
                     <div style="font-size:11px; color:#666; margin-bottom:2px;">包裹 #${i + 1}</div>
-                    <input type="text" class="swal-tracking-input" value="${code}" placeholder="輸入單號" 
+                    <input type="text" class="swal-tracking-input" value="${code}" placeholder="輸入單號"
                            style="margin-bottom:2px; padding:8px 12px; font-size:13px;"
                            oninput="window.validateModalInput(this, ${oIdx})">
                     <div class="swal-input-error" style="color:#e74c3c; font-size:11px; display:none;"></div>
@@ -1218,7 +920,7 @@
             html: `
                 <div style="margin-bottom: 12px; text-align: left;">
                     <label style="font-size: 12px; font-weight:700; color:#333;">預計包裹總數 (動態拆包)</label>
-                    <input type="number" id="swal-pkg-count" min="1" max="20" value="${pkgCount}" 
+                    <input type="number" id="swal-pkg-count" min="1" max="20" value="${pkgCount}"
                            style="margin-top:4px; margin-bottom:8px; padding:8px; font-size:14px;"
                            onchange="window.updateModalTrackingFields(${oIdx})">
                 </div>
